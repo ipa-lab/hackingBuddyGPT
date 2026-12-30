@@ -102,8 +102,12 @@ def render_to_text(messages: typing.Iterable[Message]) -> str:
 def remove_wrapping_characters(cmd: str, wrappers: str) -> str:
     if len(cmd) < 2:
         return cmd
-    if cmd[0] == cmd[-1] and cmd[0] in wrappers:
-        print("will remove a wrapper from: " + cmd)
+    # Only strip the first/last character when they form an actual wrapping pair,
+    # i.e. the wrapper character does not also occur inside the command. Checking
+    # just cmd[0] == cmd[-1] is not enough: a valid command that merely starts and
+    # ends with the same quote/backtick (e.g. "'a' && 'b'" or "`id`; `whoami`")
+    # would otherwise have its outer characters stripped and be corrupted.
+    if cmd[0] == cmd[-1] and cmd[0] in wrappers and cmd[0] not in cmd[1:-1]:
         return remove_wrapping_characters(cmd[1:-1], wrappers)
     return cmd
 

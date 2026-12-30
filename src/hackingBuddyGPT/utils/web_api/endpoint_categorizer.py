@@ -31,7 +31,9 @@ def categorize_by_structure(endpoints: Iterable[str], id_token: str = "id") -> D
 
     for endpoint in endpoints:
         parts = [part for part in endpoint.split("/") if part]
-        if len(parts) == 1:
+        if len(parts) <= 1:
+            # 0 segments is the API root ("/"); treat it as root-level rather than
+            # letting it fall through to the multi-level bucket below.
             root_level.append(endpoint)
         elif len(parts) == 2:
             (instance_level if id_token in endpoint else subresource).append(endpoint)

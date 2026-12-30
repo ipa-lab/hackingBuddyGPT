@@ -1,15 +1,15 @@
 import abc
 import datetime
+import logging
 import re
 import typing
 from dataclasses import dataclass
-
-# A message is the canonical, litellm/OpenAI-native chat message: a dict with at least a
-# "role" and "content", optionally "tool_calls" / "tool_call_id". A history is a list of them.
 Message = dict[str, typing.Any]
 
 SAFETY_MARGIN = 128
 STEP_CUT_TOKENS = 128
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -103,30 +103,28 @@ def remove_wrapping_characters(cmd: str, wrappers: str) -> str:
     if len(cmd) < 2:
         return cmd
     if cmd[0] == cmd[-1] and cmd[0] in wrappers:
-        print("will remove a wrapper from: " + cmd)
+        logger.debug("removing a wrapping character from: %s", cmd)
         return remove_wrapping_characters(cmd[1:-1], wrappers)
     return cmd
 
 
-# often the LLM produces a wrapped command
+_CODE_FENCE_RE = re.compile(
+    r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n"   
+    r"(?P<body>.*?)"                            
+    r"\n?[ \t]*(?P=fence)[ \t]*$",              
+    re.DOTALL | re.MULTILINE,
+)
+
+
 def cmd_output_fixer(cmd: str) -> str:
     cmd = cmd.strip(" \n")
     if len(cmd) < 2:
         return cmd
 
-    stupidity = re.compile(r"^[ \n\r]*```.*\n(.*)\n```$", re.MULTILINE)
-    result = stupidity.search(cmd)
-    if result:
-        print("this would have been captured by the multi-line regex 1")
-        cmd = result.group(1)
-        print("new command: " + cmd)
-    stupidity = re.compile(r"^[ \n\r]*~~~.*\n(.*)\n~~~$", re.MULTILINE)
-    result = stupidity.search(cmd)
-    if result:
-        print("this would have been captured by the multi-line regex 2")
-        cmd = result.group(1)
-        print("new command: " + cmd)
-    stupidity = re.compile(r"^[ \n\r]*~~~.*\n(.*)\n~~~$", re.MULTILINE)
+    match = _CODE_FENCE_RE.search(cmd)
+    if match:
+        cmd = match.group("body").strip("\n")
+        logger.debug("unwrapped command from code fence: %s", cmd)
 
     cmd = remove_wrapping_characters(cmd, "`'\"")
 
@@ -136,18 +134,6 @@ def cmd_output_fixer(cmd: str) -> str:
     return cmd
 
 
-# this is ugly, but basically we only have an approximation how many tokens
-# we are currently using. So we cannot just cut down to the desired size
-# what we're doing is:
-#   - take our current token count
-#   - use the minimum of (current_count, desired count *2)
-#     - this get's us roughly in the ballpark of the desired size
-#     - as long as we assume that 2 * desired-count will always be larger
-#       than the unschaerfe introduced by the string-.token conversion
-#   - do a 'binary search' to cut-down to the desired size afterwards
-#
-# this should reduce the time needed to do the string->token conversion
-# as this can be long-running if the LLM puts in a 'find /' output
 def trim_result_front(model: LLM, target_size: int, result: str) -> str:
     cur_size = model.count_tokens(result)
     TARGET_SIZE_FACTOR = 3
